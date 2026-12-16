@@ -152,7 +152,16 @@ class LivenessChecker:
         if not faces_sequence and frames_sequence and face_engine is not None:
             faces_sequence = []
             for frame in frames_sequence:
-                detected = face_engine.detect_faces(frame)
+                try:
+                    detected = face_engine.detect_faces(
+                        frame,
+                        include_blink_landmarks=True,
+                        include_pose=False,
+                        include_embedding=reference_embedding is not None,
+                        largest_only=True,
+                    )
+                except TypeError:
+                    detected = face_engine.detect_faces(frame)
                 if len(detected) > 1:
                     base['reason'] = 'Multiple faces in blink capture; keep one person in view.'
                     return base

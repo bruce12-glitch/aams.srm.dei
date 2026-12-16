@@ -118,7 +118,12 @@ def decode_image(data: str) -> np.ndarray:
     return frame
 
 
-def analyze_frame(frame: np.ndarray) -> dict:
+def analyze_frame(
+    frame: np.ndarray,
+    *,
+    single_face_only: bool = False,
+    include_blink_landmarks: bool = True,
+) -> dict:
     """
     Run the full pipeline on one frame: detect -> quality -> embed.
 
@@ -131,7 +136,15 @@ def analyze_frame(frame: np.ndarray) -> dict:
     engine = get_engine()
     t0 = time.perf_counter()
 
-    detected = engine.detect_faces(frame)
+    try:
+        detected = engine.detect_faces(
+            frame,
+            include_blink_landmarks=include_blink_landmarks,
+            largest_only=True,
+            single_face_only=single_face_only,
+        )
+    except TypeError:
+        detected = engine.detect_faces(frame)
     latency_ms = round((time.perf_counter() - t0) * 1000, 1)
 
     result = {
@@ -145,7 +158,7 @@ def analyze_frame(frame: np.ndarray) -> dict:
         "latency_ms": latency_ms,
     }
 
-    if not detected:
+    if not detected or (single_face_only and len(detected) != 1):
         return result
 
     # Largest face = closest to camera (§9.2 multiple-face rule)

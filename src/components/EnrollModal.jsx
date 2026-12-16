@@ -26,7 +26,7 @@ export default function EnrollModal({ open, onClose, onEnrolled, member }) {
 
   const pickFiles = async (list) => {
     setError('')
-    const arr = Array.from(list ?? []).slice(0, 8)
+    const arr = Array.from(list ?? []).slice(0, 5)
     const uris = []
     const problems = []
     for (const f of arr) {
@@ -168,7 +168,7 @@ export default function EnrollModal({ open, onClose, onEnrolled, member }) {
                 <div className="modal-actions">
                   <button className="btn ghost" onClick={close} disabled={busy} type="button">Cancel</button>
                   <button className="btn primary" onClick={submit} disabled={busy} type="button">
-                    {busy ? 'Processing…' : 'Enroll'}
+                    {busy ? 'Analyzing & enrolling…' : 'Enroll'}
                   </button>
                 </div>
               </>
@@ -189,7 +189,7 @@ export default function EnrollModal({ open, onClose, onEnrolled, member }) {
           </motion.div>
         </motion.div>
       )}
-      <CameraCapture open={cameraOpen} maxShots={5}
+      <CameraCapture open={cameraOpen} maxShots={3}
         onDone={(shots) => setPreviews(shots)} onClose={() => setCameraOpen(false)} />
     </AnimatePresence>
   )

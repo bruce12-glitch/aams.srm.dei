@@ -98,7 +98,10 @@ async def _run_pipeline(request: EntryRequest, mode: str) -> dict:
                 frame, analysis, burst_analyses, selection = await asyncio.to_thread(select_burst_frame, frame, frames)
                 diagnostics['frame_selection'] = {**selection, 'invalid_frames': bad}
             else:
-                analysis = await asyncio.to_thread(analyze_frame, frame)
+                try:
+                    analysis = await asyncio.to_thread(analyze_frame, frame, include_blink_landmarks=False)
+                except TypeError:
+                    analysis = await asyncio.to_thread(analyze_frame, frame)
         except VisionUnavailableError as exc:
             raise HTTPException(status_code=503, detail=f'CV engine unavailable: {exc}')
 

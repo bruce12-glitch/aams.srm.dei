@@ -128,7 +128,7 @@ export function toArray(payload, key) {
 }
 
 /** Convert a File to a base64 data-URI (downscaling huge photos). */
-export function fileToDataUri(file, maxDim = 1280) {
+export function fileToDataUri(file, maxDim = 960) {
   return new Promise((resolve, reject) => {
     if (!file.type?.startsWith('image/')) {
       return reject(new Error(`${file.name || 'file'} is not an image`))
@@ -149,7 +149,7 @@ export function fileToDataUri(file, maxDim = 1280) {
           canvas.width = Math.round(img.width * scale)
           canvas.height = Math.round(img.height * scale)
           canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height)
-          resolve(canvas.toDataURL('image/jpeg', 0.9))
+          resolve(canvas.toDataURL('image/jpeg', 0.85))
         } catch (err) {
           reject(err)
         }

@@ -44,12 +44,14 @@ class FaceEngine:
             )
         config = get_face_config()
         self.det_size = tuple(config.get('resolution', [640, 640]))
-        
-        # Initialize InsightFace with CPU provider (can be changed to CUDA)
+
+        # Load only modules AAMS uses; excluding genderage avoids loading and
+        # running an unused model on every frame.
         self.app = _FaceAnalysis(
             name='buffalo_l',
             root=os.getenv('INSIGHTFACE_ROOT') or os.path.expanduser('~/.insightface'),
             providers=['CPUExecutionProvider'],
+            allowed_modules=['detection', 'recognition', 'landmark_3d_68', 'landmark_2d_106'],
         )
         self.app.prepare(ctx_id=0, det_size=self.det_size)
         
@@ -62,21 +64,83 @@ class FaceEngine:
         self.max_pitch = config.get('max_pitch', 20)
         self.max_roll = config.get('max_roll', 20)
     
-    def detect_faces(self, frame: np.ndarray) -> list:
+    def detect_faces(
+        self,
+        frame: np.ndarray,
+        *,
+        include_blink_landmarks: bool = True,
+        include_pose: bool = True,
+        include_embedding: bool = True,
+        largest_only: bool = False,
+        single_face_only: bool = False,
+    ) -> list:
         """
-        Detect all faces in a frame.
-        
-        Args:
-            frame: BGR image from OpenCV
-            
-        Returns:
-            List of face objects with bounding boxes, landmarks, and embeddings
+        Detect faces in a frame and run only the requested downstream models.
+
+        Running SCRFD first lets callers skip unused ONNX models (e.g.
+        2d106det during enrollment or 1k3d68 during blink bursts) and avoid
+        extracting attributes for background faces or multi-face rejections.
         """
         # OpenCV decodes/captures BGR frames and InsightFace's detector performs
         # its own BGR -> RGB channel swap during preprocessing. Converting here
         # a second time feeds reversed colours to both SCRFD and ArcFace.
-        faces = self.app.get(frame)
-        
+        if not (hasattr(self.app, 'det_model') and hasattr(self.app, 'models')):
+            return self.app.get(frame)
+
+        bboxes, kpss = self.app.det_model.detect(frame, max_num=0, metric='default')
+        if bboxes is None or bboxes.shape[0] == 0:
+            return []
+
+        try:
+            from insightface.app.common import Face as _FaceObj
+        except ImportError:  # pragma: no cover - CI subset without insightface
+            class _FaceObj(dict):
+                def __init__(self, d=None, **kwargs):
+                    super().__init__()
+                    if d:
+                        self.update(d)
+                    self.update(kwargs)
+
+                def __getattr__(self, name):
+                    try:
+                        return self[name]
+                    except KeyError as exc:
+                        raise AttributeError(name) from exc
+
+                def __setattr__(self, name, value):
+                    self[name] = value
+
+        faces = []
+        for i in range(bboxes.shape[0]):
+            bbox = bboxes[i, 0:4]
+            det_score = bboxes[i, 4]
+            kps = kpss[i] if kpss is not None else None
+            faces.append(_FaceObj(bbox=bbox, kps=kps, det_score=det_score))
+
+        if single_face_only and len(faces) != 1:
+            return faces
+
+        if largest_only and len(faces) > 1:
+            target_faces = [
+                max(faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
+            ]
+        else:
+            target_faces = faces
+
+        allowed_tasks = set()
+        if include_embedding:
+            allowed_tasks.add('recognition')
+        if include_pose:
+            allowed_tasks.add('landmark_3d_68')
+        if include_blink_landmarks:
+            allowed_tasks.add('landmark_2d_106')
+
+        if allowed_tasks:
+            for face in target_faces:
+                for taskname, model in self.app.models.items():
+                    if taskname in allowed_tasks:
+                        model.get(frame, face)
+
         return faces
     
     def quality_check(self, face, frame: np.ndarray, *, with_metrics=False) -> tuple:
@@ -134,10 +198,9 @@ class FaceEngine:
             if laplacian_var < self.blur_threshold:
                 reasons.append(f"Face too blurry: sharpness {laplacian_var:.1f} < {self.blur_threshold} at {reference_size}px. Hold still in brighter, even light; clean the webcam lens and retake.")
                 passed = False
-        
-        # Check 3: Brightness check
-        if face_roi.size > 0:
-            mean_brightness = np.mean(cv2.cvtColor(face_roi, cv2.COLOR_BGR2GRAY))
+
+            # Check 3: Brightness check
+            mean_brightness = np.mean(gray_face)
             metrics['brightness'] = round(float(mean_brightness), 1)
             
             if mean_brightness < self.brightness_min:

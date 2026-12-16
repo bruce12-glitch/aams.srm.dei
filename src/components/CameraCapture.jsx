@@ -52,24 +52,30 @@ export default function CameraCapture({ open, maxShots = 1, burst = false, onDon
     }
   }, [open])
 
-  const capture = () => {
+  const snapFrame = (video) => {
+    const canvas = document.createElement('canvas')
+    const scale = Math.min(1, 960 / Math.max(video.videoWidth, video.videoHeight))
+    canvas.width = Math.round(video.videoWidth * scale)
+    canvas.height = Math.round(video.videoHeight * scale)
+    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height)
+    return canvas.toDataURL('image/jpeg', 0.85)
+  }
+
+  const capture = (autoBurst = false) => {
     const video = videoRef.current
     if (!video?.videoWidth) return setError('Camera is still starting — try again in a moment.')
     setError('')
     setCapturing(true)
-    const captured = []
+    const runBurst = burst || autoBurst
+    const captured = autoBurst ? [...shots] : []
     const take = () => {
       try {
-        const canvas = document.createElement('canvas')
-        const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight))
-        canvas.width = Math.round(video.videoWidth * scale)
-        canvas.height = Math.round(video.videoHeight * scale)
-        canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height)
-        const uri = canvas.toDataURL('image/jpeg', 0.92)
+        const uri = snapFrame(video)
         captured.push(uri)
-        if (burst) {
-          setShots([...captured])
-          if (captured.length < maxShots) { timerRef.current = setTimeout(take, 250); return }
+        if (runBurst) {
+          const next = captured.slice(-maxShots)
+          setShots(next)
+          if (next.length < maxShots) { timerRef.current = setTimeout(take, 250); return }
         } else { setShots((current) => [...current, uri].slice(-maxShots)) }
       } catch { setError('Could not capture a camera frame. Retake after the preview starts.') }
       setCapturing(false)
@@ -104,8 +110,16 @@ export default function CameraCapture({ open, maxShots = 1, burst = false, onDon
             <div className="modal-actions">
               <button className="btn ghost" type="button" onClick={onClose}>Cancel</button>
               {shots.length > 0 && <button className="btn ghost" type="button" disabled={capturing} onClick={() => setShots([])}>Retake</button>}
-              <button className="btn primary" type="button" onClick={capture}
-                disabled={!ready || capturing || shots.length >= maxShots}>{capturing ? 'Capturing… blink now' : 'Capture'} {maxShots > 1 ? `(${shots.length}/${maxShots})` : ''}</button>
+              <button className="btn primary" type="button" onClick={() => capture(false)}
+                disabled={!ready || capturing || shots.length >= maxShots}>
+                {capturing ? (burst ? 'Capturing… blink now' : 'Capturing…') : 'Capture'} {maxShots > 1 ? `(${shots.length}/${maxShots})` : ''}
+              </button>
+              {!burst && maxShots > 1 && (
+                <button className="btn ghost" type="button" onClick={() => capture(true)}
+                  disabled={!ready || capturing || shots.length >= maxShots}>
+                  Quick {maxShots}-shot
+                </button>
+              )}
               <button className="btn primary" type="button" onClick={finish} disabled={capturing || !shots.length}>{burst ? 'Use sequence' : `Use photo${shots.length === 1 ? '' : 's'}`}</button>
             </div>
           </motion.div>

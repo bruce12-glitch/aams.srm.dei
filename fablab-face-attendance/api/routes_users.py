@@ -76,12 +76,31 @@ def _check_email_available(email, user_id):
         conn.close()
 
 
+_BACKGROUND_TASKS = set()
+
+
+async def _deliver_in_background(service, alert_id):
+    try:
+        await service.deliver(alert_id)
+    except Exception as exc:
+        logger.warning('Background student notification failed (%s)', type(exc).__name__)
+
+
 async def _notify_student(user_id, name, action):
     from app.config import get_telegram_config
     from app.alerts import AlertService
     if get_telegram_config().get('notify_on_enrollment', True):
         try:
-            await AlertService().queue_and_deliver('ENROLLMENT', f'AAMS — {action}\nName: {name}\nStudent ID: {user_id}')
+            service = AlertService()
+            alert_id = service.save_alert_to_db(
+                'ENROLLMENT',
+                f'AAMS — {action}\nName: {name}\nStudent ID: {user_id}',
+                severity='low',
+            )
+            if service.enabled and service.bot:
+                task = asyncio.create_task(_deliver_in_background(service, alert_id))
+                _BACKGROUND_TASKS.add(task)
+                task.add_done_callback(_BACKGROUND_TASKS.discard)
         except Exception as exc:
             logger.warning('Student notification failed (%s)', type(exc).__name__)
 
@@ -182,7 +201,14 @@ async def enroll_user(req: EnrollRequest, _: None = Depends(require_admin)):
         passes = []  # list of (source_frame, analysis)
         rejections = []
         for idx, frame in enumerate(frames):
-            analysis = analyze_frame(frame)
+            try:
+                analysis = analyze_frame(
+                    frame,
+                    single_face_only=True,
+                    include_blink_landmarks=False,
+                )
+            except TypeError:
+                analysis = analyze_frame(frame)
             if analysis['face_count'] == 0:
                 rejections.append(f'photo {idx + 1}: no face detected')
                 continue
